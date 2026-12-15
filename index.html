@@ -12,7 +12,10 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 .it img{width:64px;height:36px;border-radius:6px;object-fit:cover;flex:none}
 #sub{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:min(560px,56vw);display:flex;flex-direction:column;gap:6px;align-items:center;text-align:center;pointer-events:none;opacity:0;transition:opacity .3s;z-index:3}
 #sub div{background:rgba(14,14,14,.85);border:1px solid #222;border-radius:12px;padding:7px 14px;font-size:16px;line-height:1.35;max-width:100%}
-#sub div:empty{display:none}#sy{color:#fff}#sy.no{color:#777}#sa{color:#7cf}
+#sub div:empty{display:none}#sy{color:#fff}#sy.no{color:#777}#sy.live{color:#999;font-style:italic}
+#mic{position:fixed;right:58px;top:calc(18px + env(safe-area-inset-top,0px));display:flex;gap:6px;align-items:center;font-size:12px;color:#888}
+#mic i{width:10px;height:10px;border-radius:50%;background:#666}
+#mic[data-s=on] i{background:#4c4}#mic[data-s=hear] i{background:#6cf;box-shadow:0 0 10px #6cf}#mic[data-s=wait] i{background:#fb4}#mic[data-s=bad] i{background:#f55}#sa{color:#7cf}
 #vol{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);width:min(320px,60vw);height:10px;border-radius:9px;background:#222;opacity:0;transition:opacity .3s}
 #vol i{display:block;height:100%;border-radius:9px;background:#fff;width:0}
 #vol b{position:absolute;right:0;top:-4px;width:2px;height:18px;background:#f55}
@@ -27,7 +30,7 @@ button{cursor:pointer}button:hover{background:#262626}
 #nm input,#start input{width:min(380px,80vw);border-radius:10px}
 </style></head><body>
 <canvas id="c"></canvas>
-<div id="sub"><div id="sy"></div><div id="sa"></div></div><div id="list"></div><div id="vol"><i></i><b></b></div><div id="cap"></div>
+<div id="mic" data-s="off"><i></i><span>Mic off</span></div><div id="sub"><div id="sy"></div><div id="sa"></div></div><div id="list"></div><div id="vol"><i></i><b></b></div><div id="cap"></div>
 <div id="ytw"><div id="yt"></div></div>
 <button id="cfg" title="Settings">⚙</button>
 <div id="nm"><h2>What should I be called?</h2><input id="nin" maxlength="20" placeholder="Pick a name" autocomplete="off"><button id="nok">Continue</button><p style="font-size:13px;color:#777;margin:0;max-width:340px">This is the name you will say to wake me up. A short, distinctive name is easiest for the mic to catch.</p></div>
@@ -99,7 +102,7 @@ requestAnimationFrame(frame);
 /* ---------- speech out ---------- */
 let rec=null,ignoreUntil=0,denied=false;
 let subT;
-function showSub(who,txt,ok=true){const e=$(who==='you'?'sy':'sa');e.textContent=(who==='you'?'You: ':name+': ')+txt;if(who==='you'){e.className=ok?'':'no';$('sa').textContent=''}
+function showSub(who,txt,ok=true){const e=$(who==='you'?'sy':'sa');e.textContent=(who==='you'?'You: ':name+': ')+txt;if(who==='you'){e.className=ok==='live'?'live':ok?'':'no';$('sa').textContent=''}
  $('sub').style.opacity=1;clearTimeout(subT);subT=setTimeout(()=>$('sub').style.opacity=0,who==='you'?6000:txt.length*90+4000)}
 function say(txt){
  showSub('bot',txt);
@@ -110,13 +113,16 @@ function say(txt){
  u.onend=fin;u.onerror=fin;speechSynthesis.speak(u);setTimeout(fin,txt.length*90+2000);
 }
 /* ---------- speech in ---------- */
+function setMic(st,txt){const m=$('mic');m.dataset.s=st;m.lastElementChild.textContent=txt}
 function startRec(){
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
- if(!SR){$('cap').textContent='Voice input needs Chrome (or another browser with speech recognition).';return}
- if(!rec){rec=new SR();rec.continuous=true;rec.lang='en-US';
-  rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)hear(e.results[i][0].transcript)};
-  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){denied=true;$('cap').textContent='Mic is blocked. Tap the lock icon in the address bar, allow Microphone, then refresh.'}else if(e.error!=='no-speech'&&e.error!=='aborted')$('cap').textContent='Mic: '+e.error};
-  rec.onend=()=>{if(!denied)setTimeout(()=>{try{rec.start()}catch(e){}},500)}}
+ if(!SR){setMic('bad','No voice support');$('cap').textContent='Voice input needs Chrome (or another browser with speech recognition).';return}
+ if(!rec){rec=new SR();rec.continuous=true;rec.interimResults=true;rec.lang='en-US';
+  rec.onresult=e=>{let live='';for(let i=e.resultIndex;i<e.results.length;i++){const r=e.results[i];if(r.isFinal)hear(r[0].transcript);else live+=r[0].transcript}
+   if(live&&!talking&&performance.now()>=ignoreUntil)showSub('you',live.toLowerCase().trim(),'live')};
+  rec.onstart=()=>setMic('on','Listening');rec.onspeechstart=()=>setMic('hear','Hearing you…');rec.onspeechend=()=>setMic('on','Listening');
+  rec.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){denied=true;setMic('bad','Mic blocked');$('cap').textContent='Mic is blocked. Tap the lock icon in the address bar, allow Microphone, then refresh.'}else if(e.error!=='no-speech'&&e.error!=='aborted'){setMic('bad','Mic error: '+e.error);$('cap').textContent='Mic: '+e.error}};
+  rec.onend=()=>{if(!denied){setMic('wait','Restarting…');setTimeout(()=>{try{rec.start()}catch(e){}},500)}}}
  try{rec.start()}catch(e){}
 }
 function hear(raw){
